@@ -14,64 +14,167 @@
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const rand = (min, max) => min + Math.random() * (max - min);
 
-  /* ---------- Beadwork ---------- */
-  const C = { w: '#f3eee3', k: '#17110f', r: '#9c111b', b: '#1b8aa3', o: '#b4572b' };
+  /* ---------- Beadwork: necklaces on curved threads, strands, rosettes, flourishes, torn paper ---------- */
+  const C = { w: '#f4efe4', k: '#1a1311', r: '#a3121d', b: '#1c8ba4', o: '#c27a2c' };
   let uid = 0;
-  // one round glass bead: its colour, a soft shadow at the bottom right, a light at the top left
-  function beadSvg(cx, cy, r, col, id) {
-    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}"/>`
-      + `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#s${id})"/>`;
-  }
-  function defs(id) {
-    return `<defs><radialGradient id="s${id}" cx="35%" cy="30%" r="75%">`
-      + '<stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset=".22" stop-color="#fff" stop-opacity=".18"/>'
-      + '<stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></radialGradient></defs>';
-  }
+  const shine = (id) => `<radialGradient id="g${id}" cx="34%" cy="30%" r="78%">`
+    + '<stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".16" stop-color="#fff" stop-opacity=".28"/>'
+    + '<stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></radialGradient>';
+  const bead = (x, y, r, col, id) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${col}"/>`
+    + `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="url(#g${id})"/>`;
+  const svg = (w, h, id, inner, extra = '') => `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs>${shine(id)}${extra}</defs>${inner}</svg>`;
+  // seeded random, so every visit draws the same beadwork
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  // colour runs along a strand: a letter per bead, repeated
+  const runs = { white: 'wwwwwwr', blue: 'b', redrun: 'r', whiteK: 'wwwwk', whiteB: 'wwwwwb', blackW: 'kkkw', ochre: 'oooow' };
+  const colourAt = (pattern, n) => C[pattern[n % pattern.length]];
 
-  // A beaded band: black edges, white rows, then triangles in red, turquoise and black.
-  // "fringe" adds strands hanging under every bead, longest in the middle.
-  function band(el, kind) {
-    const id = ++uid, P = 10, R = 4.55, COLS = 49;
-    const triColour = (i) => [C.r, C.b, C.k][Math.floor(i / 6) % 3];
-    const cell = (row, i) => {
-      if (row === 0 || row === 6) return C.k;
-      if (row === 1 || row === 5) return C.w;
-      const t = row - 2, p = i % 6, d = Math.min(p, 5 - p);
-      return d >= 2 - t ? triColour(i) : C.w;
-    };
-    let out = '', rows = 7;
-    for (let row = 0; row < 7; row++) for (let i = 0; i < COLS; i++) out += beadSvg(P / 2 + i * P, P / 2 + row * P, R, cell(row, i), id);
-    if (kind === 'fringe') {
-      let longest = 0;
-      for (let i = 0; i < COLS; i++) {
-        const mid = Math.abs(i - (COLS - 1) / 2) / (COLS / 2);
-        const n = Math.round(2 + (1 - mid) * 7);
-        longest = Math.max(longest, n);
-        for (let j = 0; j < n; j++) {
-          const last = j === n - 1;
-          out += beadSvg(P / 2 + i * P, P / 2 + (7 + j) * P, last ? R * 1.08 : R * .8, last ? [C.r, C.b, C.k][i % 3] : (j % 3 === 2 ? C.r : C.w), id);
-        }
-      }
-      rows += longest;
+  // beads along a quadratic curve, evenly spaced by arc length; also returns the thread path
+  function strandOn(p0, c, p1, r, pattern, id) {
+    const pts = [];
+    let len = 0, prev = p0;
+    for (let i = 1; i <= 300; i++) {
+      const t = i / 300, u = 1 - t;
+      const p = [u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]];
+      len += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+      pts.push([p, len]);
+      prev = p;
     }
-    el.innerHTML = `<svg viewBox="0 0 ${COLS * P} ${rows * P}" aria-hidden="true">${defs(id)}${out}</svg>`;
+    const gap = r * 2.08;
+    let out = `<path d="M${p0}Q${c} ${p1}" fill="none" stroke="#2b1d18" stroke-opacity=".35" stroke-width=".7"/>`;
+    let n = 0, k = 0;
+    for (let d = gap / 2; d < len; d += gap, n++) {
+      while (pts[k][1] < d) k++;
+      const [x, y] = pts[k][0];
+      out += bead(x, y, r * (0.94 + rnd() * 0.12), colourAt(pattern, n), id);
+    }
+    return out;
   }
 
-  // A rosette: rings of beads around a red centre, like a beaded button.
+  // a hanging strand straight down from (x, y): n beads, the last one a colour
+  function dangle(x, y, n, r, last, id, body = 'w') {
+    let out = `<path d="M${x} ${y}v${n * r * 2.05}" stroke="#2b1d18" stroke-opacity=".35" stroke-width=".6"/>`;
+    for (let j = 0; j < n; j++) {
+      const end = j === n - 1;
+      out += bead(x + Math.sin(j * 0.9) * 0.35, y + r + j * r * 2.05, end ? r * 1.25 : r, end ? last : (j % 4 === 3 ? C.r : C[body]), id);
+    }
+    return out;
+  }
+
+  // an upside-down beaded triangle, the centre piece of a collar, with a fringe under it
+  function pendant(cx, top, rows, r, id) {
+    let out = '';
+    const step = r * 2.05;
+    for (let k = 0; k < rows; k++) {
+      const count = rows - k;
+      for (let i = 0; i < count; i++) {
+        const x = cx + (i - (count - 1) / 2) * step;
+        const edge = i === 0 || i === count - 1 || k === 0;
+        const inner = k % 2 ? C.w : C.b;
+        out += bead(x, top + k * step * 0.88, r, edge ? C.r : (k === rows - 2 ? C.k : inner), id);
+      }
+    }
+    // a tassel that fans out from the tip of the triangle
+    const tipY = top + (rows - 1) * step * 0.88 + r * 0.6, rr = r * 0.78, pitch = rr * 2.05;
+    let fringe = '';
+    [-26, -13, 0, 13, 26].forEach((deg, i) => {
+      const a = (deg * Math.PI) / 180, n = 13 - Math.abs(i - 2) * 2;
+      const ex = cx + Math.sin(a) * pitch * n, ey = tipY + Math.cos(a) * pitch * n;
+      fringe += `<path d="M${cx} ${tipY}L${ex.toFixed(1)} ${ey.toFixed(1)}" stroke="#2b1d18" stroke-opacity=".35" stroke-width=".6"/>`;
+      for (let j = 1; j <= n; j++) {
+        const end = j === n;
+        const col = end ? [C.r, C.b, C.r, C.b, C.r][i] : (j % 4 === 0 ? C.k : C.w);
+        fringe += bead(cx + Math.sin(a) * pitch * j, tipY + Math.cos(a) * pitch * j, end ? rr * 1.35 : rr, col, id);
+      }
+    });
+    out = fringe + out;   // strands sit behind the triangle
+    return out;
+  }
+
+  function necklace(el, kind) {
+    const id = ++uid;
+    const big = kind === 'collar-big', corner = kind === 'corner';
+    const W = corner ? 200 : 400;
+    const strands = corner ? 4 : big ? 8 : 6;
+    const r = corner ? 3 : big ? 3.1 : 3.3;
+    const order = ['whiteK', 'blue', 'white', 'redrun', 'whiteB', 'blackW', 'white', 'blue'];
+    let out = '', low = 0;
+    for (let s = 0; s < strands; s++) {
+      const sag = (corner ? 16 : big ? 26 : 22) + s * (corner ? 9 : big ? 9.5 : 10);
+      const y0 = 2 + s * (corner ? 1.5 : 2);
+      out += strandOn([-12, y0], [W / 2, y0 + sag * 2], [W + 12, y0], r, runs[order[s % order.length]], id);
+      low = y0 + sag;
+    }
+    if (corner) out += dangle(W / 2, low + 3, 7, 2.6, C.r, id) + dangle(W / 2 - 7, low + 1, 5, 2.4, C.b, id) + dangle(W / 2 + 7, low + 1, 5, 2.4, C.k, id);
+    else out += pendant(W / 2, low + r * 2.4, big ? 8 : 7, r * 1.08, id);
+    const H = corner ? low + 50 : low + (big ? 140 : 130);
+    el.innerHTML = svg(W, H.toFixed(0), id, out);
+  }
+
+  // a short beaded dangle (location corners) or a tassel of strands under a rosette (details)
+  function strandEl(el, kind) {
+    const id = ++uid;
+    if (kind === 'tassel') {
+      let out = '';
+      for (let i = 0; i < 7; i++) out += dangle(30 + i * 7, 26, 8 + (i % 3) * 3, 2.6, [C.r, C.b, C.k][i % 3], id, i % 2 ? 'w' : 'k');
+      out += rosetteSvg(51, 22, 22, id);
+      el.innerHTML = svg(100, 150, id, out);
+      return;
+    }
+    el.innerHTML = svg(20, 140, id, dangle(10, 0, 18, 3, C.r, id) );
+  }
+
+  function rosetteSvg(cx, cy, size, id) {
+    const rings = [[0, 1, 7.5, C.r], [15, 8, 5.4, C.b], [26, 13, 5.2, C.w], [37, 19, 5, C.k], [47.5, 25, 4.7, C.r]];
+    const sc = size / 50;
+    let out = '';
+    for (const [rad, n, r, col] of rings) for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 - Math.PI / 2;
+      out += bead(cx + rad * sc * Math.cos(a), cy + rad * sc * Math.sin(a), +(r * sc).toFixed(2), col, id);
+    }
+    return out;
+  }
   function rosette(el) {
     const id = ++uid;
-    const rings = [[0, 1, 7.5, C.r], [15, 8, 5.2, C.b], [26, 13, 5, C.w], [37, 19, 4.9, C.k], [47, 25, 4.6, C.r]];
-    let out = '';
-    for (const [rad, n, r, col] of rings) {
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 - Math.PI / 2;
-        out += beadSvg((50 + rad * Math.cos(a)).toFixed(2), (50 + rad * Math.sin(a)).toFixed(2), r, col, id);
-      }
-    }
-    el.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true">${defs(id)}${out}</svg>`;
+    el.innerHTML = svg(100, 100, id, rosetteSvg(50, 50, 50, id));
   }
-  $$('[data-band]').forEach((el) => band(el, el.dataset.band));
+
+  // a wavy line of small beads that ends in a little rosette next to the words
+  function flourish(el, side) {
+    const id = ++uid;
+    let out = '';
+    for (let x = 4; x < 92; x += 3.7) {
+      const y = 13 + Math.sin(x / 11) * 4.5 * (x / 92);
+      const n = Math.round((x - 4) / 3.7);
+      out += bead(x, y, 1.7, n % 6 === 5 ? C.r : n % 6 === 2 ? C.b : '#ebe3d3', id);
+    }
+    out += rosetteSvg(101, 13, 9, id) + dangle(101, 22, 3, 1.6, C.r, id);
+    el.innerHTML = svg(112, 32, id, `<g${side === 'r' ? ' transform="matrix(-1 0 0 1 112 0)"' : ''}>${out}</g>`);
+  }
+
+  // torn paper: a ragged top edge, filled below in the CSS colour
+  function torn(el) {
+    const id = ++uid;
+    let d = 'M0 100V', y = 22;
+    const pts = [];
+    for (let x = 0; x <= 400; x += 2.5) {
+      y += (rnd() - 0.5) * 3.2 + (22 - y) * 0.08;
+      if (rnd() < 0.04) y -= 4 + rnd() * 5;   // the odd deeper tear
+      pts.push(`${x.toFixed(1)} ${y.toFixed(1)}`);
+    }
+    d += `${pts[0].split(' ')[1]}L${pts.join('L')}V100Z`;
+    el.innerHTML = `<svg viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true"><defs><filter id="t${id}" x="-2%" y="-20%" width="104%" height="140%">`
+      + `<feTurbulence type="fractalNoise" baseFrequency=".9 .25" numOctaves="2" seed="${id}"/><feDisplacementMap in="SourceGraphic" scale="3.2"/></filter></defs>`
+      + `<path d="${d}" fill="#fff" fill-opacity=".9" transform="translate(0 -1.6)" filter="url(#t${id})"/>`
+      + `<path d="${d}" fill="currentColor" filter="url(#t${id})"/></svg>`;
+  }
+
+  $$('[data-necklace]').forEach((el) => necklace(el, el.dataset.necklace));
+  $$('[data-strand]').forEach((el) => strandEl(el, el.dataset.strand));
   $$('[data-rosette]').forEach(rosette);
+  $$('[data-flourish]').forEach((el) => flourish(el, el.dataset.flourish));
+  $$('[data-torn]').forEach(torn);
 
   /* ---------- Falling beads over the top of the page ---------- */
   (function falling() {
